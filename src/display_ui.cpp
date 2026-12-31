@@ -358,7 +358,7 @@ void draw_now_playing(const knob::KnobState& state, const UiContext& ctx) {
   g_canvas.setFont(&fonts::Font2);
   g_canvas.setTextColor(kColMuted);
   std::string hdr = room->is_playing ? "NOW PLAYING" : "PAUSED";
-  if (badge_w == 0) hdr += " · " + ctx.source_label;
+  if (badge_w == 0) hdr += " - " + ctx.source_label;
   g_canvas.drawString(hdr.c_str(), rx, 66);
 
   g_canvas.setFont(&fonts::Font4);
@@ -423,7 +423,7 @@ void draw_volume_overlay(const knob::KnobState& state, const UiContext&) {
 
   g_canvas.setTextDatum(lgfx::top_right);
   g_canvas.setTextColor(kColMuted);
-  std::string sub = room->is_tv ? "TV" : room->track_title + " · " + room->track_artist;
+  std::string sub = room->is_tv ? "TV" : room->track_title + " - " + room->track_artist;
   g_canvas.drawString(sub.c_str(), kW - 24, 18);
 
   // Arc dial
@@ -476,7 +476,7 @@ void draw_sub_surround(const knob::KnobState& state, const UiContext& ctx) {
   g_canvas.setTextDatum(lgfx::top_left);
   g_canvas.setTextColor(kColText);
   std::string hdr = room->name;
-  if (room->has_sub && room->has_surround) hdr += " · has a Sub and surrounds";
+  if (room->has_sub && room->has_surround) hdr += " - has a Sub and surrounds";
   g_canvas.drawString(hdr.c_str(), 24, 18);
   draw_battery(kW - 20, 18, ctx.power);
 
@@ -568,7 +568,7 @@ void draw_sub_surround(const knob::KnobState& state, const UiContext& ctx) {
   g_canvas.drawString(lo < 0 ? "+15" : "100", bx + bw, by + 16);
 
   g_canvas.setTextDatum(lgfx::bottom_center);
-  g_canvas.drawString("Tap value to close · Double-click to switch", kW / 2, kH - 12);
+  g_canvas.drawString("Tap value to close - Double-click to switch", kW / 2, kH - 12);
 }
 
 void draw_rooms(const knob::KnobState& state, const UiContext&) {
@@ -622,9 +622,9 @@ void draw_rooms(const knob::KnobState& state, const UiContext&) {
     } else if (r.is_playing) {
       sub = "Playing";
       if (!r.grouped_with.empty()) {
-        sub += " · with " + r.grouped_with;
+        sub += " - with " + r.grouped_with;
       } else if (!r.track_title.empty()) {
-        sub += " · " + r.track_title;
+        sub += " - " + r.track_title;
       }
     } else if (!r.grouped_with.empty()) {
       sub = "Grouped with " + r.grouped_with;

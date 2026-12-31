@@ -101,8 +101,8 @@ bool poll(knob::InputEvent* out_event) {
   interrupts();
 
   if (detents != 0) {
-    // Negated: on this wiring clockwise counts down in the quadrature table
-    *out_event = {knob::InputEventType::TurnDelta, -static_cast<int>(detents)};
+    // Clockwise is positive with S1/CLK on GPIO17 and S2/DT on GPIO18 (docs/wiring.png)
+    *out_event = {knob::InputEventType::TurnDelta, static_cast<int>(detents)};
     return true;
   }
 
