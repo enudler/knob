@@ -1,0 +1,110 @@
+# Knob
+
+A touchscreen remote with a real knob for Sonos speakers. It runs on a Waveshare ESP32-S3 3.5" board, talks to the speakers directly over your Wi-Fi, and needs no hub, app or cloud account.
+
+A personal project, not affiliated with Sonos, Waveshare or any other company named here.
+
+## What it does
+
+- Shows what is playing, with album art, and opens on the room that is playing.
+- Volume, mute, play/pause and skip, by knob or touch.
+- **Audio format badge**: Dolby Atmos, Dolby 5.1, Lossless 24/44.1 and so on, when the speaker reports it.
+- Room switching and grouping, Sonos favorites, Sub and Surround levels.
+- **TV mode** when a Sonos soundbar plays the TV: Night Sound, Speech Enhancement, Sub and Surround switches.
+- **Optional TV box** through Home Assistant: title, poster, timeline, play/pause and arrow keys. See [TV box](#tv-box-optional).
+- Runs on a battery: dims after 20 s, screen off after 45 s, deep sleep after 15 min.
+
+| Knob | Action |
+|---|---|
+| Turn | Volume, or the selected level |
+| Click | Unmute if muted, otherwise play/pause; mute in the volume dial and on TV sound |
+| Double-click | Sub and Surround levels |
+| Hold ~1 s | Choose a room |
+| Hold 5 s | Sleep; click to wake |
+
+## Parts
+
+No soldering. Prices are from AliExpress in December 2026, before VAT.
+
+| Part | Notes | Price | Link |
+|---|---|---|---|
+| Waveshare **ESP32-S3-Touch-LCD-3.5** | Not the `3.5B`: it has a different display chip and will not work | ₪104 | [Product](https://www.waveshare.com/esp32-s3-touch-lcd-3.5.htm) · [Docs](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5) |
+| 3.7 V LiPo battery, 3000 mAh, MX1.25 2-pin plug | Optional; the board also runs from USB-C | ₪48 | [Search](https://www.aliexpress.com/w/wholesale-3.7v-3000mah-lipo-mx1.25.html) |
+| EC11 rotary encoder module, 5 pins | | ₪6 | [Search](https://www.aliexpress.com/w/wholesale-ec11-rotary-encoder-module.html) |
+| 5 Dupont wires, **male to female** | | ₪4 | [Search](https://www.aliexpress.com/w/wholesale-dupont-male-to-female-10cm.html) |
+| Mini speaker, 8 Ω, MX1.25 | Clicks and chimes; ours came with the board | | |
+
+There is no enclosure model yet.
+
+> **Battery warning:** check polarity against the `+` and `-` printed next to the `BAT` socket before plugging in. Many packs are wired the other way round, and a reversed LiPo can destroy the board or catch fire.
+
+### Wiring the knob
+
+![Where the five wires go](docs/wiring.png)
+
+Rows are counted from the battery end of the 2×16 header.
+
+| EC11 | Header hole | Signal |
+|---|---|---|
+| `GND` | Row 2, inner | GND |
+| `SW` | Row 3, inner | GPIO21 |
+| `CLK` | Row 8, outer | GPIO17 |
+| `DT` | Row 9, outer | GPIO18 |
+| `+` | Row 16, inner | 3V3, never 5 V |
+
+If it turns the wrong way, swap `CLK` and `DT`.
+
+## Install
+
+You need [PlatformIO](https://platformio.org/) and a USB-C data cable.
+
+```bash
+pio run -e esp32s3 -t upload
+```
+
+The screen then shows a Wi-Fi name and password. Join it, open `http://192.168.4.1` and enter your home Wi-Fi. To change settings later, hold the board's `BOOT` button for 3 seconds.
+
+## TV box (optional)
+
+If your TV box is already in [Home Assistant](https://www.home-assistant.io/), Knob can show and control it while the soundbar plays the TV.
+
+| Box | Status |
+|---|---|
+| Apple TV | Developed on this one |
+| Android TV / Google TV, Roku | Commands taken from the Home Assistant docs, **not tested**. Reports welcome |
+| Any other media player | Title, timeline and play/pause only |
+
+What you see depends on the app: Plex reports everything, Netflix only its name.
+
+1. In Home Assistant, create a separate user **without** administrator rights, sign in as that user and create a long-lived access token.
+2. Hold `BOOT` for 3 seconds and fill in the TV box section of the setup page.
+
+## Security
+
+- Knob has no cloud connection and opens no ports in normal use.
+- Wi-Fi password and Home Assistant token are stored unencrypted on the board, and the token travels over plain HTTP on your network. Use a limited user, and revoke the token if you lose the board.
+- Sonos speakers accept commands from any device on your network. Knob does not change that.
+- Album art is loaded from the address the speaker or player gives, without checking HTTPS certificates.
+- The music format badge uses the speakers' undocumented local interface, so a Sonos update may break it. Only the badge would disappear.
+
+## Development
+
+```bash
+pio test -e native                 # unit tests, no board needed
+```
+
+`lib/knob_core` holds the state machine and parsers and has no Arduino code. `src` holds the screen, networking and board support. All network traffic runs on a background task (`src/net_worker.cpp`), so the screen never waits for it.
+
+For updates over Wi-Fi, copy `src/secrets.example.h` to `src/secrets.h`, set `KNOB_OTA_PASSWORD`, flash once over USB, then:
+
+```bash
+pio run -e esp32s3_ota -t upload
+```
+
+The same password opens `http://knob.local/status` (user `knob`), which shows signal strength, memory and the last album art download.
+
+Never publish a binary built with a `src/secrets.h` present: its values are inside.
+
+## License
+
+[MIT](LICENSE)
