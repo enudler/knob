@@ -2,6 +2,13 @@
 
 A touchscreen remote with a real knob for Sonos speakers. It runs on a Waveshare ESP32-S3 3.5" board, talks to the speakers directly over your Wi-Fi, and needs no hub, app or cloud account.
 
+![Knob on a table, showing the song that is playing](docs/front.jpg)
+
+| ![Side view with the knob](docs/side.jpg) | ![Back corner with the USB-C port](docs/usb.jpg) |
+|---|---|
+
+**[3D print files on MakerWorld](https://makerworld.com/en/models/3984081-knob-touchscreen-remote-for-sonos-esp32-s3)** · [Parts](#parts) · [Wiring](#wiring-the-knob) · [Install](#install)
+
 A personal project, not affiliated with Sonos, Waveshare or any other company named here.
 
 ## What it does
@@ -34,7 +41,17 @@ No soldering. Prices are from AliExpress in December 2026, before VAT.
 | 5 Dupont wires, **male to female** | | ₪4 | [Search](https://www.aliexpress.com/w/wholesale-dupont-male-to-female-10cm.html) |
 | Mini speaker, 8 Ω, MX1.25 | Clicks and chimes; ours came with the board | | |
 
-There is no enclosure model yet.
+![The parts laid out: board, battery, speaker and knob encoder with its wires](docs/parts.jpg)
+
+### 3D printed case
+
+Print files and an assembly guide are on [MakerWorld](https://makerworld.com/en/models/3984081-knob-touchscreen-remote-for-sonos-esp32-s3). It takes about 94 g of PETG and 4 hours, with no supports and no screws. Print the back cover in PETG: its clips have to bend, and PLA can snap.
+
+The case fits these exact parts:
+
+- **Battery:** size 103665 (65 × 36.4 × 10 mm)
+- **Encoder:** EC11 on a small round board, with a 20 mm splined shaft (6 mm), pins straight back, nut and washer
+- **Speaker:** 15 × 11 mm
 
 > **Battery warning:** check polarity against the `+` and `-` printed next to the `BAT` socket before plugging in. Many packs are wired the other way round, and a reversed LiPo can destroy the board or catch fire.
 
@@ -109,4 +126,4 @@ Never publish a binary built with a `src/secrets.h` present: its values are insi
 
 ## License
 
-[MIT](LICENSE)
+Code: [MIT](LICENSE). The case and the product photos: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from the MakerWorld page.
