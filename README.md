@@ -42,17 +42,19 @@ There is no enclosure model yet.
 
 ![Where the five wires go](docs/wiring.png)
 
-Rows are counted from the battery end of the 2×16 header.
+Rows are counted from the `BAT` socket. All pin names are in [Waveshare's pinout](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5).
 
-| EC11 | Header hole | Signal |
+| Knob module | Header hole | Signal |
 |---|---|---|
-| `GND` | Row 2, inner | GND |
-| `SW` | Row 3, inner | GPIO21 |
-| `CLK` | Row 8, outer | GPIO17 |
-| `DT` | Row 9, outer | GPIO18 |
-| `+` | Row 16, inner | 3V3, never 5 V |
+| `KEY` or `SW` | Row 3, board edge side | GPIO21 |
+| `S1` or `CLK` | Row 8, inner side | GPIO17 |
+| `S2` or `DT` | Row 9, inner side | GPIO18 |
+| `GND` | Row 15, inner side | GND |
+| `5V`, `+` or `VCC` | Row 16, inner side | 3V3 |
 
-If it turns the wrong way, swap `CLK` and `DT`.
+> Power the module from **3V3 only**, even if its pin says 5V. Row 1 carries 5 V and battery voltage: never put a knob wire there.
+
+If it turns the wrong way, swap the `S1` and `S2` wires.
 
 ## Install
 

@@ -33,8 +33,8 @@ constexpr int kI2sDout = 16;  // ESP32 -> ES8311 DSDIN
 constexpr int kI2sDin  = 14;  // ES8311 ASDOUT -> ESP32
 
 // EC11 rotary encoder pins on Waveshare J8 2x16 header (all RTC-capable <= 21)
-constexpr int kEc11Clk = 17;  // J8 Pin 16 (IO17)
-constexpr int kEc11Dt  = 18;  // J8 Pin 18 (IO18)
-constexpr int kEc11Sw  = 21;  // J8 Pin 5  (IO21)
+constexpr int kEc11Clk = 17;  // J8 pin 16, marked S1 or CLK
+constexpr int kEc11Dt  = 18;  // J8 pin 18, marked S2 or DT
+constexpr int kEc11Sw  = 21;  // J8 pin 5, marked KEY or SW
 
 }  // namespace board_pins
