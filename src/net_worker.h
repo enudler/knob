@@ -21,6 +21,7 @@ struct Job {
   knob::ActionType action = knob::ActionType::None;
   int value = 0;
   knob::RoomInfo room;
+  bool quick = false;  // Refresh: the speaker only, no picture or TV box
   knob::RoomInfo target;  // ToggleGroupRoom
   std::vector<knob::RoomInfo> rooms;  // Scan
   knob::sonos::FavoriteItem favorite;

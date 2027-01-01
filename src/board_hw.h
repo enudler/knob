@@ -19,5 +19,7 @@ void set_backlight(uint8_t percent);
 // Keeps the backlight off through deep sleep (a floating pin could light it).
 void hold_backlight_off();
 PowerStatus read_power_status();
+// Sets the battery charge current. Safe choices are 300, 600 and 1000 mA.
+void set_charge_current_ma(int milliamps);
 
 }  // namespace board_hw

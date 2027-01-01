@@ -195,6 +195,10 @@ StateAction KnobState::handle_input(const InputEvent& ev) {
   }
 
   if (ev.type == InputEventType::Click) {
+    if (screen_ == Screen::Settings) {
+      screen_ = Screen::NowPlaying;
+      return {};
+    }
     if (screen_ == Screen::VolumeOverlay) return toggle(ActionType::ToggleMute);
     if (screen_ == Screen::SubSurround) {
       screen_ = Screen::NowPlaying;

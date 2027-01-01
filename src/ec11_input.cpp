@@ -62,6 +62,8 @@ namespace {
 volatile int32_t g_quad_steps = 0;
 uint8_t g_prev_ab = 0;
 ButtonDecoder g_btn;
+// The click that woke the board may still be held; it must not count
+bool g_wait_release = false;
 
 // Standard 4-state quadrature lookup table
 constexpr int8_t kQuadTable[16] = {
@@ -85,6 +87,7 @@ void init() {
   pinMode(board_pins::kEc11Clk, INPUT_PULLUP);
   pinMode(board_pins::kEc11Dt, INPUT_PULLUP);
   pinMode(board_pins::kEc11Sw, INPUT_PULLUP);
+  g_wait_release = digitalRead(board_pins::kEc11Sw) == LOW;
   g_prev_ab = (static_cast<uint8_t>(digitalRead(board_pins::kEc11Clk)) << 1) |
               static_cast<uint8_t>(digitalRead(board_pins::kEc11Dt));
   attachInterrupt(digitalPinToInterrupt(board_pins::kEc11Clk), on_encoder_edge, CHANGE);
@@ -107,6 +110,10 @@ bool poll(knob::InputEvent* out_event) {
   }
 
   bool pressed = (digitalRead(board_pins::kEc11Sw) == LOW);
+  if (g_wait_release) {
+    g_wait_release = pressed;
+    return false;
+  }
   bool has_btn = false;
   auto ev = g_btn.update(pressed, millis(), &has_btn);
   if (has_btn) {

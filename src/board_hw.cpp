@@ -5,6 +5,7 @@
 #include <driver/gpio.h>
 
 #include "board_pins.h"
+#include "options.h"
 
 namespace board_hw {
 
@@ -34,6 +35,43 @@ bool i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t* out) {
   return true;
 }
 
+bool i2c_update_reg(uint8_t addr, uint8_t reg, uint8_t mask, uint8_t value) {
+  uint8_t cur = 0;
+  if (!i2c_read_reg(addr, reg, &cur)) return false;
+  const uint8_t next = static_cast<uint8_t>((cur & ~mask) | (value & mask));
+  if (next == cur) return true;
+  return i2c_write_reg(addr, reg, next);
+}
+
+// AXP2101 charge-current register: 25 mA steps up to 200 mA, then 100 mA steps.
+uint8_t charge_current_reg(int milliamps) {
+  if (milliamps <= 200) return static_cast<uint8_t>(milliamps / 25);
+  return static_cast<uint8_t>(8 + (milliamps - 200) / 100);
+}
+
+// 3000 mAh pack: 600 mA is the usual 0.2C charge, well under the 1.5 A maximum.
+// 4.2 V is the cell's full voltage. The board's own temperature sensor stays on,
+// so charging pauses outside about 0-45 C. The chip also cuts current if it gets hot.
+void configure_charger() {
+  if (!g_axp_present) return;
+
+  const uint8_t addr = board_pins::kAddrAxp2101;
+  const int milliamps = options::charge_ma();
+  bool ok = true;
+  ok = i2c_update_reg(addr, 0x18, 0x0A, 0x0A) && ok;          // charger + fuel gauge on
+  ok = i2c_update_reg(addr, 0x16, 0x07, 0x04) && ok;          // input limit 1500 mA
+  ok = i2c_update_reg(addr, 0x62, 0x1F, charge_current_reg(milliamps)) && ok;
+  ok = i2c_update_reg(addr, 0x63, 0x1F, 0x12) && ok;          // stop at 50 mA
+  ok = i2c_update_reg(addr, 0x64, 0x07, 0x03) && ok;          // 4.2 V
+
+  uint8_t ichg = 0;
+  uint8_t vreg = 0;
+  i2c_read_reg(addr, 0x62, &ichg);
+  i2c_read_reg(addr, 0x64, &vreg);
+  Serial.printf("[HW] Charger: %s, %d mA to 4.2 V, current reg 0x%02X, voltage reg 0x%02X\n",
+                ok ? "ready" : "setup failed", milliamps, ichg, vreg);
+}
+
 }  // namespace
 
 void init_i2c_and_peripherals() {
@@ -57,6 +95,8 @@ void init_i2c_and_peripherals() {
       Serial.println();
     }
   }
+
+  configure_charger();
 
   // Release the level held through deep sleep
   gpio_hold_dis(static_cast<gpio_num_t>(board_pins::kLcdBl));
@@ -121,6 +161,15 @@ void hold_backlight_off() {
   digitalWrite(board_pins::kLcdBl, LOW);
   gpio_hold_en(static_cast<gpio_num_t>(board_pins::kLcdBl));
   gpio_deep_sleep_hold_en();
+}
+
+void set_charge_current_ma(int milliamps) {
+  if (!g_axp_present) return;
+  if (milliamps != 300 && milliamps != 600 && milliamps != 1000) milliamps = 600;
+  i2c_update_reg(board_pins::kAddrAxp2101, 0x62, 0x1F, charge_current_reg(milliamps));
+  uint8_t ichg = 0;
+  i2c_read_reg(board_pins::kAddrAxp2101, 0x62, &ichg);
+  Serial.printf("[HW] Charge current: %d mA, reg 0x%02X\n", milliamps, ichg);
 }
 
 PowerStatus read_power_status() {

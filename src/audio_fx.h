@@ -9,9 +9,11 @@ enum class Effect : uint8_t {
   Click,   // Warm tactile button blip (play/pause/mute)
   Switch,  // Ascending two-tone chime (room / Sub-Surround switch)
   Sleep,   // Gentle descending chime (entering deep sleep)
+  Charge,  // Short rising beep when charging starts
 };
 
-bool init();
+// start_now false leaves the codec off until the first sound
+bool init(bool start_now);
 void play(Effect fx);
 void set_muted(bool muted);
 bool is_muted();

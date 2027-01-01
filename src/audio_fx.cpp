@@ -136,6 +136,10 @@ void render_effect(Effect fx) {
       append_tone(pcm, 780.0f, 65, 0.55f, 20.0f);
       append_tone(pcm, 520.0f, 90, 0.52f, 16.0f);
       break;
+    case Effect::Charge:
+      append_tone(pcm, 880.0f, 40, 0.60f, 30.0f);
+      append_tone(pcm, 1175.0f, 60, 0.62f, 24.0f);
+      break;
   }
   // Trailing silence so amp turn-off never clips
   pcm.insert(pcm.end(), 640, 0);
@@ -170,7 +174,7 @@ void audio_task(void*) {
 
 }  // namespace
 
-bool init() {
+bool init(bool start_now) {
   board_hw::set_pa_enable(false);
 
   Preferences prefs;
@@ -178,7 +182,8 @@ bool init() {
   g_muted = prefs.getBool("muted", false);
   prefs.end();
 
-  if (!start_hardware()) return false;
+  // Otherwise the codec starts with the first sound
+  if (start_now && !start_hardware()) return false;
 
   g_queue = xQueueCreate(3, sizeof(int));
   xTaskCreatePinnedToCore(audio_task, "audio", 4096, nullptr, 2, nullptr, 1);

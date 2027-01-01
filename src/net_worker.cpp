@@ -102,7 +102,7 @@ void execute(const Job& job, Result& res) {
   res.room = job.room;
   res.ok = sonos_client::refresh_room(res.room, &res.meta, action_waiting);
   if (res.ok) g_muted_ip = res.room.is_muted ? res.room.ip : "";
-  if (!res.ok || action_waiting()) return;
+  if (!res.ok || job.quick || action_waiting()) return;
 
   // While the soundbar plays TV, the picture and title come from the TV box
   std::string art_url = res.meta.album_art_uri;

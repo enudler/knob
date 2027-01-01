@@ -8,6 +8,7 @@
 #include <esp_random.h>
 
 #include "ha_protocol.h"
+#include "options.h"
 #include "settings.h"
 
 namespace wifi_mgr {
@@ -26,15 +27,31 @@ uint32_t g_setup_started = 0;
 RTC_DATA_ATTR uint8_t g_bssid[6];
 RTC_DATA_ATTR int32_t g_channel = 0;
 
+bool g_static_in_use = false;
+
+// Fast connect reuses the saved address instead of asking the router for one
+void apply_address(const std::string& ssid) {
+  const auto& net = options::static_net();
+  g_static_in_use = options::fast_connect() && net.ssid == ssid;
+  if (g_static_in_use) {
+    WiFi.config(IPAddress(net.ip), IPAddress(net.gateway), IPAddress(net.mask),
+                IPAddress(net.dns));
+  }
+}
+
 bool try_connect(uint32_t timeout_ms, bool use_cached_ap) {
   const auto& cfg = Settings::get();
-  WiFi.disconnect(true);
-  delay(150);
+  // After deep sleep the radio starts clean, so there is nothing to tear down
+  if (!use_cached_ap) {
+    WiFi.disconnect(true);
+    delay(150);
+  }
   WiFi.mode(WIFI_STA);
+  apply_address(cfg.wifi_ssid);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
   // Join the strongest mesh node, not the first one that answers the scan
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setScanMethod(use_cached_ap ? WIFI_FAST_SCAN : WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   if (use_cached_ap) {
     WiFi.begin(cfg.wifi_ssid.c_str(), cfg.wifi_pass.c_str(), g_channel, g_bssid);
@@ -179,6 +196,29 @@ void tick() {
 }
 
 Status status() { return g_status; }
+
+bool enable_fast_connect() {
+  if (g_status != Status::Connected) return false;
+  options::StaticNet net;
+  net.ip = static_cast<uint32_t>(WiFi.localIP());
+  net.gateway = static_cast<uint32_t>(WiFi.gatewayIP());
+  net.mask = static_cast<uint32_t>(WiFi.subnetMask());
+  net.dns = static_cast<uint32_t>(WiFi.dnsIP());
+  net.ssid = Settings::get().wifi_ssid;
+  options::enable_fast_connect(net);
+  return options::fast_connect();
+}
+
+bool fall_back_to_dhcp() {
+  if (!g_static_in_use) return false;
+  g_static_in_use = false;
+  Serial.println("[WIFI] Saved address did not work, asking the router.");
+  WiFi.config(IPAddress(), IPAddress(), IPAddress());
+  const uint32_t t0 = millis();
+  delay(200);
+  while (static_cast<uint32_t>(WiFi.localIP()) == 0 && millis() - t0 < 6000) delay(50);
+  return true;
+}
 
 std::string ip_string() {
   return g_status == Status::Connected ? WiFi.localIP().toString().c_str() : "";

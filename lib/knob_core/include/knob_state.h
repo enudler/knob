@@ -14,6 +14,7 @@ enum class Screen : uint8_t {
   Favorites = 4,
   BoxRemote = 5,  // arrows / OK / Back for the TV box
   TvSound = 6,    // TV sound switches, reached from the TV box screen
+  Settings = 7,  // options kept on the remote itself
 };
 
 enum class EqTarget : uint8_t {
@@ -78,6 +79,11 @@ enum class ActionType : uint8_t {
   ToggleNightMode,
   ToggleSpeech,
   BoxCommand,         // value = knob::ha::BoxKey
+  ToggleFastConnect,
+  NextSleepTime,
+  NextBrightness,
+  NextDimTime,
+  NextChargeSpeed,
 };
 
 struct StateAction {

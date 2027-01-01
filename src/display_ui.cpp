@@ -3,9 +3,11 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <Wire.h>
+#include <algorithm>
 #include <cmath>
 
 #include "board_pins.h"
+#include "charge_eta.h"
 #include "diag.h"
 #include "sonos_protocol.h"
 
@@ -83,12 +85,21 @@ void draw_battery(int x, int y, const board_hw::PowerStatus& p) {
   if (p.battery_percent >= 0) {
     char buf[16];
     snprintf(buf, sizeof(buf), "%d%%", p.battery_percent);
+    const uint32_t mark = p.is_charging ? 0x3CB371 : kColMuted;
+    g_canvas.setTextColor(mark);
     g_canvas.drawString(buf, x - 26, y + 7);
-    g_canvas.drawRoundRect(x - 22, y + 1, 20, 12, 2, kColMuted);
-    g_canvas.fillRect(x - 2, y + 4, 2, 6, kColMuted);
+    g_canvas.drawRoundRect(x - 22, y + 1, 20, 12, 2, mark);
+    g_canvas.fillRect(x - 2, y + 4, 2, 6, mark);
     int fill_w = (16 * p.battery_percent) / 100;
-    uint32_t col = p.battery_percent > 20 ? kColText : 0xE05252;
+    uint32_t col = p.is_charging ? 0x3CB371
+                                 : (p.battery_percent > 20 ? kColText : 0xE05252);
     g_canvas.fillRect(x - 20, y + 3, fill_w, 8, col);
+    if (p.is_charging) {
+      g_canvas.setTextDatum(lgfx::middle_center);
+      g_canvas.setTextColor(kColText);
+      g_canvas.drawString("+", x - 12, y + 7);
+      g_canvas.setTextDatum(lgfx::middle_right);
+    }
   } else {
     g_canvas.drawString("USB", x, y + 7);
   }
@@ -106,15 +117,24 @@ void draw_album_art(int x, int y, int sz) {
   g_canvas.drawRoundRect(x, y, sz, sz, 14, kColBorder);
 }
 
-void draw_top_bar(const knob::RoomInfo& room_ref, const UiContext& ctx) {
-  const auto* room = &room_ref;
-  // Top bar: room pill + Favorites pill + UI Sound mute pill + battery
+// Trims on UTF-8 boundaries until the text fits the current font.
+std::string fit(std::string text, int max_w) {
+  if (g_canvas.textWidth(text.c_str()) <= max_w) return text;
+  while (!text.empty()) {
+    while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
+    if (!text.empty()) text.pop_back();
+    if (g_canvas.textWidth((text + "...").c_str()) <= max_w) break;
+  }
+  return text + "...";
+}
+
+void draw_top_bar(const knob::RoomInfo& room, const UiContext& ctx) {
   g_canvas.fillRoundRect(16, 10, 186, 36, 18, kColSurface);
   g_canvas.drawRoundRect(16, 10, 186, 36, 18, kColBorder);
   g_canvas.setTextDatum(lgfx::middle_left);
   g_canvas.setFont(&fonts::Font2);
   g_canvas.setTextColor(kColText);
-  g_canvas.drawString(room->name.c_str(), 30, 28);
+  g_canvas.drawString(room.name.c_str(), 30, 28);
   g_canvas.setTextDatum(lgfx::middle_right);
   g_canvas.setTextColor(kColAmber);
   g_canvas.drawString("v", 190, 28);
@@ -126,12 +146,14 @@ void draw_top_bar(const knob::RoomInfo& room_ref, const UiContext& ctx) {
   g_canvas.setTextColor(kColAmber);
   g_canvas.drawString("* Favs", 256, 28);
 
-  // UI Sound On/Mute pill
+  // UI sound switch
   g_canvas.fillRoundRect(310, 10, 74, 36, 18, kColSurface);
   g_canvas.drawRoundRect(310, 10, 74, 36, 18, ctx.ui_sound_muted ? kColBorder : kColAmber);
   g_canvas.setTextColor(ctx.ui_sound_muted ? kColMuted : kColText);
   g_canvas.drawString(ctx.ui_sound_muted ? "Muted" : "Sound", 347, 28);
 
+  // The battery pill opens Settings
+  g_canvas.drawRoundRect(392, 10, 76, 36, 18, kColBorder);
   draw_battery(kW - 20, 22, ctx.power);
 }
 
@@ -176,17 +198,6 @@ constexpr int kTvToggleX = 20;
 constexpr int kTvToggleY = 198;
 constexpr int kTvToggleW = 104;
 constexpr int kTvToggleStep = 112;
-
-// Trims on UTF-8 boundaries until the text fits the current font.
-std::string fit(std::string text, int max_w) {
-  if (g_canvas.textWidth(text.c_str()) <= max_w) return text;
-  while (!text.empty()) {
-    while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
-    if (!text.empty()) text.pop_back();
-    if (g_canvas.textWidth((text + "...").c_str()) <= max_w) break;
-  }
-  return text + "...";
-}
 
 // Pill with small level bars and the audio format. Returns its width, 0 if unknown.
 int draw_format_badge(int x, int y, const std::string& format, bool right_aligned) {
@@ -368,7 +379,21 @@ void draw_now_playing(const knob::KnobState& state, const UiContext& ctx) {
 
   g_canvas.setFont(&fonts::Font2);
   g_canvas.setTextColor(kColMuted);
-  g_canvas.drawString(room->track_artist.c_str(), rx, 124);
+  int artist_w = kW - rx - 24;
+  if (ctx.power.is_charging) {
+    const std::string eta = knob::format_charge_eta(
+        knob::charge_minutes_left(ctx.power.battery_percent, ctx.charge_ma));
+    if (!eta.empty()) {
+      const std::string label = eta == "full" ? "Full" : "~" + eta;
+      g_canvas.setTextDatum(lgfx::top_right);
+      g_canvas.setTextColor(0x3CB371);
+      g_canvas.drawString(label.c_str(), kW - 24, 124);
+      artist_w -= g_canvas.textWidth(label.c_str()) + 12;
+      g_canvas.setTextDatum(lgfx::top_left);
+      g_canvas.setTextColor(kColMuted);
+    }
+  }
+  g_canvas.drawString(fit(room->track_artist, artist_w).c_str(), rx, 124);
 
   // Progress bar
   int py = 156;
@@ -583,12 +608,9 @@ void draw_rooms(const knob::KnobState& state, const UiContext&) {
   g_canvas.setFont(&fonts::Font4);
   g_canvas.setTextDatum(lgfx::middle_left);
   g_canvas.setTextColor(kColText);
-  g_canvas.drawString("Rooms", 104, 27);
+  g_canvas.drawString("Speakers", 104, 27);
 
-  g_canvas.setFont(&fonts::Font2);
-  g_canvas.setTextDatum(lgfx::middle_right);
-  g_canvas.setTextColor(kColMuted);
-  g_canvas.drawString("Tap a room", kW - 20, 27);
+  draw_button(354, 10, 110, 34, "* Favorites");
 
   const auto& rooms = state.rooms();
   const auto* active = state.active_room();
@@ -704,6 +726,60 @@ void draw_favorites(const knob::KnobState& state, const UiContext& ctx) {
 
     y += row_h;
   }
+}
+
+void draw_setting(int x, int y, int w, int h, const char* name, const std::string& value,
+                  const std::string& hint) {
+  g_canvas.fillRoundRect(x, y, w, h, 12, kColSurface);
+  g_canvas.drawRoundRect(x, y, w, h, 12, kColBorder);
+  g_canvas.setFont(&fonts::Font4);
+  g_canvas.setTextDatum(lgfx::middle_right);
+  g_canvas.setTextColor(kColAmber);
+  g_canvas.drawString(value.c_str(), x + w - 12, y + 22);
+  const int value_w = g_canvas.textWidth(value.c_str());
+  g_canvas.setTextDatum(lgfx::middle_left);
+  g_canvas.setTextColor(kColText);
+  g_canvas.drawString(fit(name, w - 28 - value_w).c_str(), x + 12, y + 22);
+  g_canvas.setFont(&fonts::Font2);
+  g_canvas.setTextColor(kColMuted);
+  g_canvas.drawString(fit(hint, w - 24).c_str(), x + 12, y + h - 16);
+}
+
+// Settings use two columns. Rows start here and repeat every kRowStep pixels.
+constexpr int kRowTop = 52, kRowStep = 86, kRowH = 78;
+constexpr int kColW = 220, kLeftX = 16, kRightX = 244;
+
+std::string charge_hint(const UiContext& ctx) {
+  if (!ctx.power.is_charging) return "300 is gentle, 1000 is fastest";
+  const std::string eta = knob::format_charge_eta(
+      knob::charge_minutes_left(ctx.power.battery_percent, ctx.charge_ma));
+  if (eta.empty()) return "Charging";
+  if (eta == "full") return "Battery is full";
+  return "~" + eta + " left";
+}
+
+void draw_settings(const UiContext& ctx) {
+  draw_button(16, 10, 74, 34, "< Back");
+  g_canvas.setFont(&fonts::Font4);
+  g_canvas.setTextDatum(lgfx::middle_left);
+  g_canvas.setTextColor(kColText);
+  g_canvas.drawString("Settings", 104, 27);
+  draw_battery(kW - 20, 18, ctx.power);
+
+  draw_setting(kLeftX, kRowTop, kColW, kRowH, "Fast connect", ctx.fast_connect ? "On" : "Off",
+               ctx.fast_connect ? "Reserve the address in the router"
+                                : "Tap to keep this address");
+  draw_setting(kLeftX, kRowTop + kRowStep, kColW, kRowH, "Sleep after",
+               std::to_string(ctx.sleep_minutes) + " min", "Battery only. Click to wake.");
+  draw_setting(kLeftX, kRowTop + 2 * kRowStep, kColW, kRowH, "Dim after",
+               std::to_string(ctx.dim_seconds) + " s", "Then the screen dims");
+  const char* levels[3] = {"Low", "Medium", "High"};
+  draw_setting(kRightX, kRowTop, kColW, kRowH, "Brightness", levels[ctx.brightness],
+               "On battery. Lower saves more.");
+  draw_setting(kRightX, kRowTop + kRowStep, kColW, kRowH, "Charge",
+               std::to_string(ctx.charge_ma) + " mA", charge_hint(ctx));
+  draw_setting(kRightX, kRowTop + 2 * kRowStep, kColW, kRowH, "Sounds",
+               ctx.ui_sound_muted ? "Off" : "On", "Clicks and chimes");
 }
 
 }  // namespace
@@ -830,7 +906,6 @@ TouchPoint poll_touch() {
 
 void render(const knob::KnobState& state, const UiContext& ctx) {
   g_canvas.fillSprite(kColBg);
-
   switch (state.screen()) {
     case knob::Screen::NowPlaying:
       if (state.active_room() && state.active_room()->box_active &&
@@ -860,6 +935,17 @@ void render(const knob::KnobState& state, const UiContext& ctx) {
     case knob::Screen::Favorites:
       draw_favorites(state, ctx);
       break;
+    case knob::Screen::Settings:
+      draw_settings(ctx);
+      break;
+  }
+
+  if (ctx.connecting) {
+    g_canvas.fillRoundRect(kW / 2 - 70, kH - 26, 140, 22, 11, kColAmber);
+    g_canvas.setFont(&fonts::Font2);
+    g_canvas.setTextDatum(lgfx::middle_center);
+    g_canvas.setTextColor(kColBg);
+    g_canvas.drawString("Connecting...", kW / 2, kH - 15);
   }
 
   g_canvas.pushSprite(0, 0);
@@ -894,14 +980,17 @@ knob::StateAction handle_tap(knob::KnobState& state, const UiContext& ctx, int16
         state.set_screen(knob::Screen::Rooms);
         return {};
       }
-      // Favorites pill -> Favorites
       if (x > 206 && x <= 306 && y <= 58) {
         state.set_screen(knob::Screen::Favorites);
         return {};
       }
-      // UI Sound Mute toggle pill
       if (x > 306 && x <= 394 && y <= 58) {
         return {knob::ActionType::ToggleUiSound, 0, state.active_room_index()};
+      }
+      // Battery pill -> Settings
+      if (x > 394 && y <= 58) {
+        state.set_screen(knob::Screen::Settings);
+        return {};
       }
       const auto* room = state.active_room();
       if (state.screen() == knob::Screen::NowPlaying && room && room->is_tv && room->box_active) {
@@ -1014,6 +1103,10 @@ knob::StateAction handle_tap(knob::KnobState& state, const UiContext& ctx, int16
         state.set_screen(knob::Screen::NowPlaying);
         return {};
       }
+      if (x >= 344 && y < 52) {
+        state.set_screen(knob::Screen::Favorites);
+        return {};
+      }
       int idx = (y - 56) / 62;
       if (y >= 56 && idx >= 0 && idx < static_cast<int>(state.rooms().size())) {
         // Right side "+ Group / Grouped" pill on non-active rooms
@@ -1036,6 +1129,26 @@ knob::StateAction handle_tap(knob::KnobState& state, const UiContext& ctx, int16
         return {knob::ActionType::PlayFavorite, idx, state.active_room_index()};
       }
       return {};
+    }
+    case knob::Screen::Settings: {
+      if (x <= 110 && y < 52) {
+        state.set_screen(knob::Screen::NowPlaying);
+        return {};
+      }
+      if (y < kRowTop) return {};
+      const int row = (y - kRowTop) / kRowStep;
+      if (row < 0 || row > 2) return {};
+      const bool right = x >= kRightX;
+      if (!right && (x < kLeftX || x >= kLeftX + kColW)) return {};
+      if (right && x >= kRightX + kColW) return {};
+      if (!right) {
+        if (row == 0) return {knob::ActionType::ToggleFastConnect, 0, 0};
+        if (row == 1) return {knob::ActionType::NextSleepTime, 0, 0};
+        return {knob::ActionType::NextDimTime, 0, 0};
+      }
+      if (row == 0) return {knob::ActionType::NextBrightness, 0, 0};
+      if (row == 1) return {knob::ActionType::NextChargeSpeed, 0, 0};
+      return {knob::ActionType::ToggleUiSound, 0, 0};
     }
   }
   return {};

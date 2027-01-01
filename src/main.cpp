@@ -15,16 +15,17 @@
 #include "ha_client.h"
 #include "knob_state.h"
 #include "net_worker.h"
+#include "options.h"
 #include "ota_updater.h"
 #include "settings.h"
 #include "sonos_client.h"
+#include "wake_cache.h"
 #include "wifi_manager.h"
 
 namespace {
 
-constexpr uint32_t kDimAfterMs       = 20000;   // 20 s -> dim backlight
-constexpr uint32_t kScreenOffAfterMs = 45000;   // 45 s -> screen off + light sleep
-constexpr uint32_t kDeepSleepAfterMs = 900000;  // 15 min (battery only) -> deep sleep
+constexpr uint32_t kScreenOffAfterDimMs = 15000;  // screen off this long after dimming
+constexpr uint32_t kStaleGiveUpMs    = 8000;    // no answer from the saved speaker
 constexpr uint32_t kTouchDebounceMs  = 180;
 constexpr int kBootButton = 0;
 constexpr uint32_t kBoostMs          = 8000;    // full speed this long after input
@@ -56,6 +57,7 @@ uint32_t g_last_interaction_ms = 0;
 uint32_t g_last_poll_ms = 0;
 uint32_t g_last_render_ms = 0;
 bool g_dirty = true;
+bool g_was_charging = false;
 std::string g_last_art_url;
 uint32_t g_epoch = 0;            // bumps on each action; older refreshes are stale
 uint32_t g_refresh_at = 0;       // extra refresh scheduled after an action
@@ -66,19 +68,45 @@ std::string g_busy_title;        // non-empty while a slow action runs
 int g_art_failures = 0;
 uint32_t g_scan_epoch = 0;       // a user action after the scan started cancels its switch
 int g_cpu_mhz = 240;
-bool g_wifi_low_power = false;
+wifi_ps_type_t g_wifi_power = WIFI_PS_NONE;
 
-uint8_t active_backlight() { return g_ctx.power.usb_connected ? 85 : 60; }
+// After a wake the screen shows what was saved before sleep. Until the speaker
+// answers, knob input waits, so an old volume is never sent to it.
+bool g_stale = false;
+uint32_t g_stale_since = 0;
+std::vector<knob::InputEvent> g_held;
+bool g_woke = false;
+bool g_want_discovery = false;  // refresh the room list once things are quiet
+bool g_quiet_discovery = false;
+bool g_retried_dhcp = false;
+
+uint8_t active_backlight() {
+  constexpr uint8_t kBattery[3] = {30, 50, 70};
+  return g_ctx.power.usb_connected ? 85 : kBattery[options::brightness()];
+}
+
+// How long each step of a wake took, shown on /status
+void note_time(const char* key) {
+  diag::note(key, std::to_string(millis()) + " ms after " + (g_woke ? "wake" : "start"));
+}
+
+void read_options() {
+  g_ctx.fast_connect = options::fast_connect();
+  g_ctx.sleep_minutes = options::sleep_minutes();
+  g_ctx.brightness = options::brightness();
+  g_ctx.dim_seconds = options::dim_seconds();
+  g_ctx.charge_ma = options::charge_ma();
+}
 
 // CPU and Wi-Fi run flat out only while someone is using the remote.
-void set_performance(int cpu_mhz, bool wifi_low_power) {
+void set_performance(int cpu_mhz, wifi_ps_type_t wifi_power) {
   if (cpu_mhz != g_cpu_mhz) {
     setCpuFrequencyMhz(cpu_mhz);
     g_cpu_mhz = cpu_mhz;
   }
-  if (wifi_low_power != g_wifi_low_power && wifi_mgr::status() == wifi_mgr::Status::Connected) {
-    WiFi.setSleep(wifi_low_power);
-    g_wifi_low_power = wifi_low_power;
+  if (wifi_power != g_wifi_power && wifi_mgr::status() == wifi_mgr::Status::Connected) {
+    WiFi.setSleep(wifi_power);
+    g_wifi_power = wifi_power;
   }
 }
 
@@ -96,7 +124,7 @@ void request_scan() {
 }
 
 void wake_display(uint32_t now) {
-  set_performance(240, false);
+  set_performance(240, WIFI_PS_NONE);
   if (g_power_mode == PowerMode::ScreenOff) {
     display_ui::set_display_sleep(false);
     if (!g_state.rooms().empty()) display_ui::render(g_state, g_ctx);
@@ -125,6 +153,7 @@ void enter_deep_sleep() {
     delay(20);
   }
   Serial.flush();
+  wake_cache::save(g_state.rooms(), g_state.active_room_index());
   audio_fx::sleep_codec();
   board_hw::hold_backlight_off();
   display_ui::set_display_sleep(true);
@@ -151,12 +180,36 @@ void show_busy(const std::string& title, const std::string& detail) {
   display_ui::render_status_screen(title, detail, "");
 }
 
-// Queues the network work and returns at once.
 void execute_sonos_action(const knob::StateAction& act) {
   if (act.type == knob::ActionType::ToggleUiSound) {
     audio_fx::set_muted(!audio_fx::is_muted());
     g_ctx.ui_sound_muted = audio_fx::is_muted();
     audio_fx::play(audio_fx::Effect::Click);
+    g_dirty = true;
+    return;
+  }
+
+  if (act.type == knob::ActionType::ToggleFastConnect ||
+      act.type == knob::ActionType::NextSleepTime ||
+      act.type == knob::ActionType::NextBrightness ||
+      act.type == knob::ActionType::NextDimTime ||
+      act.type == knob::ActionType::NextChargeSpeed) {
+    if (act.type == knob::ActionType::NextSleepTime) {
+      options::next_sleep_minutes();
+    } else if (act.type == knob::ActionType::NextBrightness) {
+      options::next_brightness();
+      board_hw::set_backlight(active_backlight());
+    } else if (act.type == knob::ActionType::NextDimTime) {
+      options::next_dim_seconds();
+    } else if (act.type == knob::ActionType::NextChargeSpeed) {
+      options::next_charge_ma();
+      board_hw::set_charge_current_ma(options::charge_ma());
+    } else if (options::fast_connect()) {
+      options::disable_fast_connect();
+    } else {
+      wifi_mgr::enable_fast_connect();
+    }
+    read_options();
     g_dirty = true;
     return;
   }
@@ -218,18 +271,66 @@ void request_refresh() {
   job.epoch = g_epoch;
   job.room = *room;
   job.known_art_url = g_last_art_url;
+  job.quick = g_stale;
   g_refresh_pending = true;
   net_worker::post(std::move(job));
 }
 
-void request_discovery() {
+// Quiet keeps the current screen up while the room list is read again
+void request_discovery(bool quiet = false) {
   if (g_discovering) return;
   g_discovering = true;
-  display_ui::render_status_screen("Knob", "Finding Sonos speakers...",
-                                   "Wi-Fi: " + wifi_mgr::ip_string());
+  g_quiet_discovery = quiet;
+  if (!quiet) {
+    display_ui::render_status_screen("Knob", "Finding Sonos speakers...",
+                                     "Wi-Fi: " + wifi_mgr::ip_string());
+  }
   net_worker::Job job;
   job.kind = net_worker::Kind::Discover;
   net_worker::post(std::move(job));
+}
+
+// The new room list knows the grouping; keep what only a refresh reads
+std::vector<knob::RoomInfo> merge_rooms(std::vector<knob::RoomInfo> fresh) {
+  for (auto& r : fresh) {
+    for (const auto& old : g_state.rooms()) {
+      if (old.ip != r.ip) continue;
+      knob::RoomInfo kept = old;
+      kept.name = r.name;
+      kept.coordinator_ip = r.coordinator_ip;
+      kept.coordinator_uuid = r.coordinator_uuid;
+      kept.grouped_with = r.grouped_with;
+      kept.has_sub = r.has_sub;
+      kept.has_surround = r.has_surround;
+      kept.is_playing = r.is_playing;
+      kept.volume = r.volume;
+      r = std::move(kept);
+      break;
+    }
+  }
+  return fresh;
+}
+
+void end_stale() {
+  g_stale = false;
+  g_ctx.connecting = false;
+  g_dirty = true;
+}
+
+// Acts on one knob event
+void apply_input(const knob::InputEvent& ev) {
+  if (!g_busy_title.empty()) return;
+  if (ev.type == knob::InputEventType::TurnDelta) {
+    audio_fx::play(audio_fx::Effect::Tick);
+  } else if (ev.type == knob::InputEventType::DoubleClick ||
+             ev.type == knob::InputEventType::LongPress) {
+    audio_fx::play(audio_fx::Effect::Switch);
+  } else if (ev.type == knob::InputEventType::Click) {
+    audio_fx::play(audio_fx::Effect::Click);
+  }
+  auto act = g_state.handle_input(ev);
+  g_dirty = true;
+  if (act.type != knob::ActionType::None) execute_sonos_action(act);
 }
 
 void apply_results() {
@@ -238,16 +339,24 @@ void apply_results() {
     if (res.kind == net_worker::Kind::Discover) {
       g_discovering = false;
       if (!res.ok) {
+        if (g_quiet_discovery) continue;
+        if (!g_retried_dhcp && wifi_mgr::fall_back_to_dhcp()) {
+          g_retried_dhcp = true;
+          request_discovery();
+          continue;
+        }
         display_ui::render_status_screen("No Sonos Found", "Check Wi-Fi network and tap to retry",
                                          "IP: " + wifi_mgr::ip_string());
         continue;
       }
-      g_state.set_rooms(std::move(res.rooms));
+      g_state.set_rooms(merge_rooms(std::move(res.rooms)));
       g_favorites = std::move(res.favorites);
       g_ctx.favorites = &g_favorites;
       g_refresh_at = millis();
       g_dirty = true;
-      request_scan();
+      note_time("time_room_list");
+      // Do not jump to another room once the user has started using this one
+      if (!g_quiet_discovery || g_epoch == 0) request_scan();
     } else if (res.kind == net_worker::Kind::Scan) {
       if (!res.ok || g_scan_epoch != g_epoch || g_slide.active || !g_busy_title.empty()) continue;
       if (g_state.show_playing(res.rooms)) {
@@ -268,6 +377,14 @@ void apply_results() {
     } else {
       g_refresh_pending = false;
       auto* room = g_state.active_room_mut();
+      if (g_stale && !res.ok) {  // the saved speaker is gone: search again
+        g_held.clear();
+        end_stale();
+        wifi_mgr::fall_back_to_dhcp();
+        g_want_discovery = false;
+        request_discovery();
+        continue;
+      }
       if (!res.ok || res.epoch != g_epoch || !room || room->ip != res.room.ip) continue;
       *room = res.room;
       g_ctx.box = res.box;
@@ -299,6 +416,14 @@ void apply_results() {
                                             : res.box.state + " " + res.box.app +
                                                   (res.box.picture.empty() ? ", no picture" : ""));
       g_dirty = true;
+      if (g_stale) {
+        end_stale();
+        note_time("time_ready");
+        std::vector<knob::InputEvent> held;
+        held.swap(g_held);
+        for (const auto& ev : held) apply_input(ev);
+        g_refresh_at = millis();  // now fetch the picture too
+      }
     }
   }
 }
@@ -328,7 +453,10 @@ void setup() {
   rtc_gpio_deinit(GPIO_NUM_0);
   pinMode(kBootButton, INPUT_PULLUP);
   Serial.begin(115200);
+  g_woke = woke;
   if (!woke) delay(500);
+  options::load();
+  read_options();
   Serial.println("\n=== Knob — Sonos Touchscreen Remote ===");
 
   board_hw::init_i2c_and_peripherals();
@@ -338,8 +466,7 @@ void setup() {
     Serial.println("[MAIN] Display init failed!");
     while (true) delay(1000);
   }
-  board_hw::set_backlight(85);
-  audio_fx::init();
+  audio_fx::init(!woke);
   g_ctx.ui_sound_muted = audio_fx::is_muted();
   g_ctx.box_remote = ha_client::has_key(knob::ha::BoxKey::Up);
   g_ctx.box_skip = ha_client::has_key(knob::ha::BoxKey::SkipBack);
@@ -348,13 +475,30 @@ void setup() {
   if (!woke) audio_fx::play(audio_fx::Effect::Switch);
 
   g_ctx.power = board_hw::read_power_status();
+  g_was_charging = g_ctx.power.is_charging;
+  if (g_was_charging) audio_fx::play(audio_fx::Effect::Charge);
   board_hw::set_backlight(active_backlight());
   Serial.printf("[HW] Power: usb=%d batt=%d pct=%d charging=%d\n",
                 g_ctx.power.usb_connected, g_ctx.power.battery_present,
                 g_ctx.power.battery_percent, g_ctx.power.is_charging);
 
-  display_ui::render_status_screen("Knob", "Connecting to Wi-Fi...", "");
-  wifi_mgr::begin(Settings::take_setup_request());
+  const bool force_setup = Settings::take_setup_request();
+  std::vector<knob::RoomInfo> saved;
+  int saved_active = 0;
+  if (woke && !force_setup && wake_cache::load(&saved, &saved_active)) {
+    g_state.set_rooms(std::move(saved));
+    g_state.select_room(saved_active);
+    g_stale = true;
+    g_ctx.connecting = true;
+    g_ctx.favorites = &g_favorites;
+    display_ui::render(g_state, g_ctx);
+    note_time("time_first_screen");
+  } else {
+    display_ui::render_status_screen("Knob", "Connecting to Wi-Fi...", "");
+  }
+  wifi_mgr::begin(force_setup);
+  note_time("time_wifi");
+  g_ctx.ip = wifi_mgr::ip_string();
 
   if (wifi_mgr::status() == wifi_mgr::Status::Setup) {
     display_ui::render_status_screen("Setup",
@@ -364,10 +508,16 @@ void setup() {
   } else {
     g_ctx.wifi_connected = true;
     ota_updater::begin();
-    request_discovery();
+    if (g_stale) {
+      g_refresh_at = millis();
+      g_want_discovery = true;
+    } else {
+      request_discovery();
+    }
   }
 
   g_last_interaction_ms = millis();
+  g_stale_since = millis();
   g_last_poll_ms = millis();
   g_last_render_ms = millis();
 }
@@ -399,19 +549,11 @@ void loop() {
     }
     bool was_off = (g_power_mode == PowerMode::ScreenOff);
     wake_display(now);
-    if (!was_off && g_busy_title.empty()) {
-      if (enc_ev.type == knob::InputEventType::TurnDelta) {
-        audio_fx::play(audio_fx::Effect::Tick);
-      } else if (enc_ev.type == knob::InputEventType::DoubleClick ||
-                 enc_ev.type == knob::InputEventType::LongPress) {
-        audio_fx::play(audio_fx::Effect::Switch);
-      } else if (enc_ev.type == knob::InputEventType::Click) {
-        audio_fx::play(audio_fx::Effect::Click);
-      }
-      auto act = g_state.handle_input(enc_ev);
-      g_dirty = true;
-      if (act.type != knob::ActionType::None) {
-        execute_sonos_action(act);
+    if (!was_off) {
+      if (g_stale) {
+        if (g_held.size() < 32) g_held.push_back(enc_ev);
+      } else {
+        apply_input(enc_ev);
       }
     }
   }
@@ -450,6 +592,8 @@ void loop() {
     if (g_power_mode == PowerMode::ScreenOff) {
       // First tap just wakes the screen cleanly without accidental button press
       wake_display(now);
+    } else if (g_stale) {
+      wake_display(now);  // taps wait for the speaker's answer
     } else {
       wake_display(now);
       if (g_state.rooms().empty()) {
@@ -475,22 +619,45 @@ void loop() {
 
   apply_results();
 
+  if (g_stale) {
+    if (wifi_mgr::status() != wifi_mgr::Status::Connected) {
+      g_stale_since = millis();
+    } else if (millis() - g_stale_since >= kStaleGiveUpMs) {
+      g_held.clear();
+      end_stale();
+    }
+  } else if (g_want_discovery && millis() - g_last_interaction_ms >= 2000) {
+    g_want_discovery = false;
+    request_discovery(true);
+  }
+
   // 3. Power management state machine (Active -> Dimmed -> ScreenOff -> DeepSleep on battery)
-  if (now - g_last_power_read >= 5000) {
+  if (now - g_last_power_read >= 1000) {
     g_last_power_read = now;
-    bool was_usb = g_ctx.power.usb_connected;
+    const bool was_usb = g_ctx.power.usb_connected;
+    const int was_pct = g_ctx.power.battery_percent;
     g_ctx.power = board_hw::read_power_status();
     if (g_power_mode == PowerMode::Active && was_usb != g_ctx.power.usb_connected) {
       board_hw::set_backlight(active_backlight());
       g_dirty = true;
     }
+    if (g_ctx.power.is_charging && !g_was_charging) {
+      audio_fx::play(audio_fx::Effect::Charge);
+    }
+    if (g_ctx.power.is_charging != g_was_charging ||
+        g_ctx.power.battery_percent != was_pct) {
+      g_dirty = true;
+    }
+    g_was_charging = g_ctx.power.is_charging;
   }
   // Results and input above can move g_last_interaction_ms past `now`
   uint32_t idle_ms = millis() - g_last_interaction_ms;
-  if (g_power_mode == PowerMode::Active && idle_ms >= kDimAfterMs) {
+  const uint32_t dim_after_ms = static_cast<uint32_t>(options::dim_seconds()) * 1000u;
+  const uint32_t screen_off_after_ms = dim_after_ms + kScreenOffAfterDimMs;
+  if (g_power_mode == PowerMode::Active && idle_ms >= dim_after_ms) {
     board_hw::set_backlight(12);
     g_power_mode = PowerMode::Dimmed;
-  } else if (g_power_mode == PowerMode::Dimmed && idle_ms >= kScreenOffAfterMs) {
+  } else if (g_power_mode == PowerMode::Dimmed && idle_ms >= screen_off_after_ms) {
     board_hw::set_backlight(0);
     display_ui::set_display_sleep(true);
     audio_fx::suspend();
@@ -499,13 +666,14 @@ void loop() {
   }
 
   if (g_power_mode == PowerMode::Active) {
-    set_performance(idle_ms < kBoostMs ? 240 : 160, idle_ms >= kBoostMs);
+    set_performance(idle_ms < kBoostMs ? 240 : 160,
+                    idle_ms < kBoostMs ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
   } else {
-    set_performance(80, true);
+    set_performance(80, g_power_mode == PowerMode::Dimmed ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM);
   }
 
   if (g_power_mode == PowerMode::ScreenOff) {
-    if (idle_ms >= kDeepSleepAfterMs && !g_ctx.power.usb_connected &&
+    if (idle_ms >= options::sleep_minutes() * 60000u && !g_ctx.power.usb_connected &&
         g_ctx.power.battery_present) {
       enter_deep_sleep();
     }

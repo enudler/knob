@@ -28,6 +28,13 @@ struct UiContext {
   bool ui_sound_muted = false;
   bool box_remote = false;  // the TV box has arrow keys
   bool box_skip = false;    // and skip keys
+  bool connecting = false;  // showing the screen saved before sleep
+  bool fast_connect = false;
+  int sleep_minutes = 3;
+  int brightness = 1;
+  int dim_seconds = 30;
+  int charge_ma = 600;
+  std::string ip;
   knob::ha::BoxState box;
   const std::vector<knob::sonos::FavoriteItem>* favorites = nullptr;
 };

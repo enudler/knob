@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include "charge_eta.h"
 #include "ha_protocol.h"
 #include "job_queue.h"
 #include "knob_state.h"
@@ -423,6 +424,40 @@ void test_click_on_muted_room_unmutes_first() {
   TEST_ASSERT_TRUE(s.active_room()->is_muted);
 }
 
+void test_charge_eta(void) {
+  TEST_ASSERT_EQUAL_INT(-1, knob::charge_minutes_left(-1, 600));
+  TEST_ASSERT_EQUAL_INT(-1, knob::charge_minutes_left(40, 0));
+  TEST_ASSERT_EQUAL_INT(0, knob::charge_minutes_left(100, 600));
+  TEST_ASSERT_EQUAL_INT(204, knob::charge_minutes_left(32, 600));
+  TEST_ASSERT_EQUAL_INT(122, knob::charge_minutes_left(32, 1000));
+  TEST_ASSERT_EQUAL_INT(408, knob::charge_minutes_left(32, 300));
+  TEST_ASSERT_EQUAL_INT(45, knob::charge_minutes_left(90, 600));  // slower finish above 85%
+  TEST_ASSERT_EQUAL_STRING("full", knob::format_charge_eta(0).c_str());
+  TEST_ASSERT_EQUAL_STRING("45 min", knob::format_charge_eta(45).c_str());
+  TEST_ASSERT_EQUAL_STRING("2 h", knob::format_charge_eta(120).c_str());
+  TEST_ASSERT_EQUAL_STRING("3 h 24 min", knob::format_charge_eta(204).c_str());
+  TEST_ASSERT_EQUAL_STRING("", knob::format_charge_eta(-1).c_str());
+}
+
+void test_settings_screen_click_and_turn(void) {
+  knob::KnobState state;
+  knob::RoomInfo room;
+  room.ip = "1";
+  room.volume = 20;
+  room.is_playing = true;
+  state.set_rooms({room});
+
+  state.set_screen(knob::Screen::Settings);
+  auto act = state.handle_input({knob::InputEventType::Click, 0});
+  TEST_ASSERT_TRUE(act.type == knob::ActionType::None);  // must not pause
+  TEST_ASSERT_TRUE(state.screen() == knob::Screen::NowPlaying);
+
+  state.set_screen(knob::Screen::Settings);
+  act = state.handle_input({knob::InputEventType::TurnDelta, 1});
+  TEST_ASSERT_TRUE(act.type == knob::ActionType::SetVolume);
+  TEST_ASSERT_TRUE(state.screen() == knob::Screen::VolumeOverlay);
+}
+
 void test_audio_formats() {
   auto tv = [](const char* code) {
     return knob::sonos::parse_tv_format(std::string("<HTAudioIn>") + code + "</HTAudioIn>");
@@ -474,5 +509,7 @@ int main() {
   RUN_TEST(test_untrusted_input_is_bounded);
   RUN_TEST(test_click_on_muted_room_unmutes_first);
   RUN_TEST(test_audio_formats);
+  RUN_TEST(test_charge_eta);
+  RUN_TEST(test_settings_screen_click_and_turn);
   return UNITY_END();
 }

@@ -19,7 +19,9 @@ A personal project, not affiliated with Sonos, Waveshare or any other company na
 - Room switching and grouping, Sonos favorites, Sub and Surround levels.
 - **TV mode** when a Sonos soundbar plays the TV: Night Sound, Speech Enhancement, Sub and Surround switches.
 - **Optional TV box** through Home Assistant: title, poster, timeline, play/pause and arrow keys. See [TV box](#tv-box-optional).
-- Runs on a battery: dims after 20 s, screen off after 45 s, deep sleep after 15 min.
+- Runs on a battery: dims after 30 s (15, 30 or 60, set on the screen), screen off 15 s later, deep sleep after 3 min (1 to 15). Wakes straight to the last screen.
+- Charges at 600 mA by default (300, 600 or 1000, set on the screen). While it charges, the screen shows about how long until full.
+- Settings on the touchscreen (tap the battery): Fast connect, sleep time, dim time, brightness, charge speed and sounds. With Fast connect on, reserve the knob's address in your router.
 
 | Knob | Action |
 |---|---|
