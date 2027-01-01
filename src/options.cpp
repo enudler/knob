@@ -61,7 +61,7 @@ void load() {
   g_dim_s = prefs.getInt("dim", 30);
   g_charge_ma = prefs.getInt("charge", 600);
   prefs.end();
-  if (g_sleep_min < 1) g_sleep_min = 3;
+  if (!known_choice(kSleepChoices, 4, g_sleep_min)) g_sleep_min = 3;
   if (g_brightness < 0 || g_brightness > 2) g_brightness = 1;
   if (!known_choice(kDimChoices, 3, g_dim_s)) g_dim_s = 30;
   if (!known_choice(kChargeChoices, 3, g_charge_ma)) g_charge_ma = 600;

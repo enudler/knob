@@ -395,6 +395,14 @@ void test_untrusted_input_is_bounded() {
   // Plex tokens never leave the home network in the clear
   TEST_ASSERT_EQUAL_STRING("", knob::ha::plex_thumb_url(
       "/p?cache=https://203-0-113-9.abc.plex.direct:32400/library/x?X-Plex-Token=T", 336).c_str());
+
+  TEST_ASSERT_TRUE(knob::ha::local_ha_url("http://192.168.1.10:8123"));
+  TEST_ASSERT_TRUE(knob::ha::local_ha_url("http://homeassistant.local:8123"));
+  TEST_ASSERT_FALSE(knob::ha::local_ha_url("http://example.com:8123"));
+  TEST_ASSERT_FALSE(knob::ha::local_ha_url("http://8.8.8.8:8123"));
+  TEST_ASSERT_FALSE(knob::ha::local_ha_url("https://192.168.1.10:8123"));
+  TEST_ASSERT_FALSE(knob::ha::local_ha_url("http://192.168.1.10:8123/api"));
+  TEST_ASSERT_FALSE(knob::ha::local_ha_url("http://user@192.168.1.10:8123"));
 }
 
 void test_click_on_muted_room_unmutes_first() {

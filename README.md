@@ -104,6 +104,7 @@ What you see depends on the app: Plex reports everything, Netflix only its name.
 
 - Knob has no cloud connection and opens no ports in normal use.
 - Wi-Fi password and Home Assistant token are stored unencrypted on the board, and the token travels over plain HTTP on your network. Use a limited user, and revoke the token if you lose the board.
+- Knob sends that token only to a home address: a private IP, or a `.local` name. Changing the address asks for the token again.
 - Sonos speakers accept commands from any device on your network. Knob does not change that.
 - Album art is loaded from the address the speaker or player gives, without checking HTTPS certificates.
 - The music format badge uses the speakers' undocumented local interface, so a Sonos update may break it. Only the badge would disappear.

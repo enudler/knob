@@ -134,6 +134,35 @@ int64_t parse_http_date(const std::string& s) {
   return to_unix(y, static_cast<int>(hit - names) / 3 + 1, d, h, mi, sec);
 }
 
+bool local_ha_url(const std::string& url) {
+  if (url.rfind("http://", 0) != 0) return false;
+  const std::string rest = url.substr(7);
+  if (rest.empty() || rest.find_first_of("/@?#\\") != std::string::npos) return false;
+
+  std::string host = rest;
+  const size_t colon = rest.rfind(':');
+  if (colon != std::string::npos) {
+    host = rest.substr(0, colon);
+    const std::string port = rest.substr(colon + 1);
+    if (port.empty() || port.size() > 5) return false;
+    int value = 0;
+    for (char c : port) {
+      if (c < '0' || c > '9') return false;
+      value = value * 10 + (c - '0');
+    }
+    if (value < 1 || value > 65535) return false;
+  }
+  if (host.empty()) return false;
+  if (is_private_ipv4(host)) return true;
+  if (host.size() < 7 || host.compare(host.size() - 6, 6, ".local") != 0) return false;
+  if (host.front() == '.' || host.front() == '-' || host[host.size() - 7] == '.') return false;
+  for (char c : host) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+    if (!ok) return false;
+  }
+  return host.find("..") == std::string::npos;
+}
+
 std::string plex_thumb_url(const std::string& picture, int size) {
   // ...&cache=https://192-168-1-2.<hash>.plex.direct:32400/library/...?X-Plex-Token=...
   const std::string domain = ".plex.direct:";

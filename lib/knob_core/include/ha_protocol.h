@@ -58,4 +58,7 @@ int64_t parse_http_date(const std::string& s);  // 0 if malformed
 // Plex one, returns a URL asking Plex itself for a small copy; else "".
 std::string plex_thumb_url(const std::string& picture, int size);
 
+// True for http:// plus a private IPv4 address or a .local name, with an optional port.
+bool local_ha_url(const std::string& url);
+
 }  // namespace knob::ha

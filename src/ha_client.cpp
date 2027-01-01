@@ -24,6 +24,7 @@ const char* command_for(BoxKey key) {
 bool request(const std::string& path, const std::string* body, std::string* reply, int64_t* date) {
   if (!configured() || WiFi.status() != WL_CONNECTED) return false;
   const auto& cfg = Settings::get();
+  if (!knob::ha::local_ha_url(cfg.ha_url)) return false;
   HTTPClient http;
   http.setTimeout(2500);
   http.setReuse(false);
@@ -78,7 +79,8 @@ std::string picture_url(const std::string& picture) {
   const std::string small = knob::ha::plex_thumb_url(picture, 336);
   if (!small.empty()) return small;
   // A path belongs to Home Assistant and carries its own short-lived token
-  return !picture.empty() && picture[0] == '/' ? Settings::get().ha_url + picture : picture;
+  if (picture.size() < 2 || picture[0] != '/' || picture[1] == '/') return picture;
+  return Settings::get().ha_url + picture;
 }
 
 }  // namespace ha_client

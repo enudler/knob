@@ -112,14 +112,22 @@ const char* save_form() {
   if (field("type") == "off") {
     next.ha_url = next.ha_token = next.box_player = next.box_remote = next.box_type = "";
   } else {
-    keep_or(next.ha_url, field("ha_url"));
-    keep_or(next.ha_token, field("ha_token"));
+    std::string url = field("ha_url");
+    const std::string token = field("ha_token");
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    // A new address must not reuse the saved token: that would send it to the new host.
+    if (!url.empty() && url != Settings::get().ha_url && token.empty() &&
+        !Settings::get().ha_token.empty()) {
+      return "Enter the access token again for the new address.";
+    }
+    keep_or(next.ha_url, url);
+    keep_or(next.ha_token, token);
     keep_or(next.box_player, field("player"));
     keep_or(next.box_remote, field("remote"));
     keep_or(next.box_type, field("type"));
     while (!next.ha_url.empty() && next.ha_url.back() == '/') next.ha_url.pop_back();
-    if (!next.ha_url.empty() && next.ha_url.rfind("http://", 0) != 0) {
-      return "The Home Assistant address must start with http://";
+    if (!next.ha_url.empty() && !knob::ha::local_ha_url(next.ha_url)) {
+      return "Use a home address, like http://192.168.1.10:8123 or http://homeassistant.local:8123";
     }
     if (!next.box_player.empty() && !knob::ha::valid_entity_id(next.box_player, "media_player")) {
       return "The media player must look like media_player.living_room";
